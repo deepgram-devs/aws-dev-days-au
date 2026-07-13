@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[codz]
+.venv/
+venv/
+env/
+
+# Tooling caches
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# Environments / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+*.swp
