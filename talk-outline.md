@@ -1,7 +1,9 @@
 # Speaker Outline — Real-Time Voice AI, Built Entirely in Australia
 
-**Event:** AWS Dev Days Australia · **Speaker:** Ed Charbeneau (Deepgram)
-**Audience:** AWS-focused Python builders · **Format:** live demo · **Target:** 30 min (flex 25–30)
+**Event:** AWS Dev Days Australia
+**Audience:** AWS-focused Python builders
+**Format:** live demo
+**Target:** 30 min (flex 25–30)
 
 Companion content brief: [deepgram-bedrock-au.md](deepgram-bedrock-au.md)
 
