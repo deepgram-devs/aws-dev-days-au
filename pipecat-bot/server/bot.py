@@ -12,9 +12,11 @@ Cascade pipeline, every hop onshore:
 The LLM is OpenAI's *open-weight* gpt-oss running ON Amazon Bedrock in Sydney —
 NOT a call to OpenAI's hosted API. Data never leaves AWS ap-southeast-2.
 
-Two switches near the top drive the AWS Dev Days AU live demos (see ../../talk-outline.md):
-  - DEMO A (latency): flip PROFILE  "sydney" <-> "virginia"  and restart
-  - DEMO B (accent):  flip TTS_VOICE "aura-2-theia-en" <-> "aura-2-asteria-en"
+Two switches drive the AWS Dev Days AU live demos (see ../../talk-outline.md). They are
+normally chosen per connection from the client dropdowns (../client) and arrive via
+runner_args.body; the DEFAULT_* constants near the top are the fallback:
+  - DEMO A (latency): region  "sydney" <-> "virginia"
+  - DEMO B (accent):  voice   "aura-2-theia-en" <-> "aura-2-asteria-en"
 
 Scaffolded with `pipecat create` (pipecat-ai 1.5.0); service specifics verified via
 the Pipecat Context Hub on 2026-07-13.
@@ -49,25 +51,47 @@ from pipecat.workers.runner import WorkerRunner
 
 load_dotenv(override=True)
 
-# --- Talk demo switches (the only things flipped live on stage) --------------
-# DEMO A (latency): flip PROFILE and restart; watch the Bedrock LLM TTFB in the
-# metrics log. The model ID is identical in both regions, so the only variable
-# is distance — nobody can argue you swapped models.
-PROFILE = "sydney"  # "sydney" (onshore) | "virginia" (trans-Pacific)
-BEDROCK_REGION = {"sydney": "ap-southeast-2", "virginia": "us-east-1"}[PROFILE]
+# --- Talk demo switches (now driven from the client dropdowns) ---------------
+# Both demos are selected in the browser per connection (see ../client). The bot
+# reads the choice from runner_args.body and falls back to the DEFAULT_* below
+# when it's absent (e.g. the eval transport) or unrecognized. You can still flip
+# the defaults here and restart to demo without the client.
+#
+# DEMO A (latency): region. The model ID is identical in both regions, so the
+# only variable is distance — watch the Bedrock LLM TTFB in the metrics log.
+REGION_BY_PROFILE = {"sydney": "ap-southeast-2", "virginia": "us-east-1"}
+DEFAULT_PROFILE = "sydney"  # "sydney" (onshore) | "virginia" (trans-Pacific)
+
+# DEMO B (accent): en-AU "aura-2-theia-en" vs the US "aura-2-asteria-en".
+ALLOWED_VOICES = {"aura-2-theia-en", "aura-2-asteria-en"}
+DEFAULT_VOICE = "aura-2-theia-en"
+
+# Localized persona: the client sends a "prompt" per dropdown option so the agent
+# matches the region (Aussie vs American). The voice-safe formatting/brevity guard
+# is always appended on top so TTS never reads markup aloud (AGENTS.md rule).
+DEFAULT_PERSONA = "You are a friendly Australian customer-support agent."
+VOICE_SAFE_GUARD = (
+    "Your responses will be spoken aloud, so avoid emojis, bullet points, "
+    "or other formatting that can't be spoken. Keep replies to one or two "
+    "short sentences so the conversation stays snappy."
+)
+MAX_PERSONA_LEN = 2000
 
 # OpenAI's open-weight gpt-oss, running ON Bedrock in-region — not api.openai.com.
 # Env override wins if set; confirm the exact ID / any cross-region profile in your account.
 BEDROCK_MODEL = os.getenv("AWS_BEDROCK_MODEL") or "openai.gpt-oss-120b-1:0"
 
-# DEMO B (accent): en-AU vs the US default "aura-2-asteria-en".
-TTS_VOICE = "aura-2-theia-en"
-
 # Deepgram Australian endpoint — keeps STT + TTS onshore.
 DEEPGRAM_AU = "wss://api.au.deepgram.com"
 
 
-async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> None:
+async def run_bot(
+    transport: BaseTransport,
+    runner_args: RunnerArguments,
+    voice: str,
+    region: str,
+    system_instruction: str,
+) -> None:
     """Run the voice bot for this session.
 
     Args:
@@ -76,8 +100,11 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
         runner_args: Runner session arguments. Carries the request ``body``
             (e.g. dial-out settings, SIP call details) and ``session_id``; the
             standard web/telephony pipelines don't need it.
+        voice: Deepgram Aura-2 voice ID for this session (DEMO B).
+        region: AWS region for the Bedrock LLM this session (DEMO A).
+        system_instruction: Localized persona plus the voice-safe guard.
     """
-    logger.info("Starting bot")
+    logger.info(f"Starting bot (region={region}, voice={voice})")
 
     # Speech-to-Text service — onshore Deepgram endpoint, Australian English.
     stt = DeepgramSTTService(
@@ -87,25 +114,20 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments) -> Non
         settings=DeepgramSTTService.Settings(model="nova-3", language="en-AU"),
     )
 
-    # Text-to-Speech service — onshore, en-AU voice (DEMO B flips TTS_VOICE).
+    # Text-to-Speech service — onshore, per-session voice (DEMO B).
     tts = DeepgramTTSService(
         api_key=os.getenv("DEEPGRAM_API_KEY"),
         base_url=DEEPGRAM_AU,
         mip_opt_out=True,
-        settings=DeepgramTTSService.Settings(voice=TTS_VOICE),
+        settings=DeepgramTTSService.Settings(voice=voice),
     )
 
-    # LLM service — OpenAI gpt-oss on Bedrock (DEMO A flips the region via PROFILE).
+    # LLM service — OpenAI gpt-oss on Bedrock (DEMO A: per-session region).
     llm = AWSBedrockLLMService(
-        aws_region=BEDROCK_REGION,
+        aws_region=region,
         settings=AWSBedrockLLMService.Settings(
             model=BEDROCK_MODEL,
-            system_instruction=(
-                "You are a friendly Australian customer-support agent. "
-                "Your responses will be spoken aloud, so avoid emojis, bullet points, "
-                "or other formatting that can't be spoken. Keep replies to one or two "
-                "short sentences so the conversation stays snappy."
-            ),
+            system_instruction=system_instruction,
         ),
     )
 
@@ -177,9 +199,25 @@ async def bot(runner_args: RunnerArguments):
         ),
     }
 
+    # Per-session demo selections come from the client dropdowns via the /start
+    # request body (SmallWebRTCRunnerArguments.body); fall back to defaults when
+    # absent (e.g. the eval transport) or unrecognized.
+    body = getattr(runner_args, "body", None) or {}
+    profile = body.get("region") if body.get("region") in REGION_BY_PROFILE else DEFAULT_PROFILE
+    voice = body.get("voice") if body.get("voice") in ALLOWED_VOICES else DEFAULT_VOICE
+    region = REGION_BY_PROFILE[profile]
+
+    # Localized persona from the client, else the default; always append the
+    # voice-safe guard so it can't be dropped.
+    prompt = body.get("prompt")
+    persona = prompt.strip() if isinstance(prompt, str) and prompt.strip() else DEFAULT_PERSONA
+    persona = persona[:MAX_PERSONA_LEN]
+    system_instruction = f"{persona}\n\n{VOICE_SAFE_GUARD}"
+    logger.info(f"Session config → profile={profile} region={region} voice={voice} persona={persona!r}")
+
     transport = await create_transport(runner_args, transport_params)
 
-    await run_bot(transport, runner_args)
+    await run_bot(transport, runner_args, voice, region, system_instruction)
 
 
 if __name__ == "__main__":

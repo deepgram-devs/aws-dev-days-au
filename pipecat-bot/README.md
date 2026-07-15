@@ -25,16 +25,14 @@ Talk materials: [../talk-outline.md](../talk-outline.md) · [../deepgram-bedrock
 
 ## Live demos
 
-Both are driven by **constants at the top of [server/bot.py](server/bot.py)** — flip one value, restart the bot (`uv run bot.py`), reconnect the browser. Pipecat prints **time-to-first-byte per service** to the log; the `AWSBedrockLLMService` TTFB is the benchmark number.
+Both are driven by a single **Region & voice** dropdown in the [client](client/) UI — pick **Australia** (Sydney + Theia) or **United States** (N. Virginia + Asteria), click Connect, talk; to switch, disconnect and reconnect. Region, voice, **and the agent's persona** move together (AU region ↔ AU voice ↔ Aussie persona, US ↔ US ↔ American persona), so one toggle runs the whole stack — including how the agent talks — onshore vs offshore. Each option carries a localized `prompt`; the server appends its fixed voice-safe formatting guard so TTS never reads markup. The selection travels to the bot in the `/start` request body (`SmallWebRTCRunnerArguments.body`); the `DEFAULT_*` constants in [server/bot.py](server/bot.py) are the fallback if you connect without the client (e.g. the prebuilt UI or evals). Pipecat prints **time-to-first-byte per service** to the log; the `AWSBedrockLLMService` TTFB is the benchmark number.
 
-**Demo A — co-location benchmark:**
-1. Run with `PROFILE = "sydney"`. Speak a turn; note the Bedrock LLM TTFB.
-2. Change `PROFILE` to `"virginia"`, restart, speak the same turn.
-3. Compare the two TTFB numbers — the delta is the trans-Pacific round trip, **per turn**. Same model ID both regions, so distance is the only variable.
+**Demo A — co-location benchmark (latency):**
+1. Connect on **Australia**. Speak a turn; note the Bedrock LLM TTFB.
+2. Disconnect, switch to **United States**, reconnect, speak the same turn.
+3. Compare the two TTFB numbers — the delta is the trans-Pacific round trip, **per turn**. Same model ID both regions, so distance is the only variable (the voice change doesn't touch the LLM TTFB).
 
-**Demo B — accent swap:**
-1. Set `TTS_VOICE = "aura-2-asteria-en"` (US), restart, speak a turn.
-2. Set `TTS_VOICE = "aura-2-theia-en"` (en-AU), restart, speak the same turn.
+**Demo B — accent swap:** the same toggle changes the voice audibly — **Australia** speaks with the en-AU voice (Theia), **United States** with the US voice (Asteria).
 
 **The managed alternative:** this uses Pipecat (composable — every stage is a service you control). The Deepgram **Voice Agent API** with the native `aws_bedrock` provider does the same loop with less code when you don't need per-stage control (talk point 3).
 
@@ -71,6 +69,23 @@ Both are driven by **constants at the top of [server/bot.py](server/bot.py)** �
    client picks its transport when it connects; a telephony provider connects to
    `/ws`).
 
+### Client
+
+A minimal React front end (Vite + the Pipecat React SDK, no component library) lives in
+[client/](client/). It connects over SmallWebRTC and exposes the two demo switches as dropdowns.
+
+1. **Install and run** (in a second terminal, with the server already running):
+
+   ```bash
+   cd client
+   npm install
+   npm run dev
+   ```
+
+2. Open the printed URL (default `http://localhost:5173`), pick **Australia** or **United States**
+   from the **Region & voice** dropdown, click **Connect**, and allow microphone access. The client
+   posts your selection to the bot at `http://localhost:7860/start`.
+
 ## Testing with evals
 
 This project includes behavioral evals: scripted conversations that drive the bot headless — no live call needed. Starter scenarios live in `server/evals/`; edit them as your bot takes shape and copy them to add more.
@@ -98,6 +113,10 @@ pipecat-bot/
 │   ├── .env             # Your API keys (git-ignored)
 │   ├── Dockerfile       # Container image for Pipecat Cloud
 │   └── pcc-deploy.toml  # Pipecat Cloud deployment config
+├── client/              # Minimal React front end (Vite + Pipecat React SDK)
+│   ├── src/main.tsx     # Client + provider + audio output
+│   ├── src/App.tsx      # Connect button, transcript, region/voice dropdown
+│   └── package.json     # npm dependencies
 ├── .gitignore           # Git ignore patterns
 └── README.md            # This file
 ```
