@@ -15,6 +15,7 @@ import {
   usePipecatClientTransportState,
   usePipecatConversation,
   useRTVIClientEvent,
+  VoiceVisualizer,
   type BotOutputText,
 } from "@pipecat-ai/client-react";
 
@@ -166,6 +167,33 @@ function VoiceUI({ onSessionEnded }: { onSessionEnded: () => void }) {
         </button>
         <span style={{ marginLeft: 12, color: "#666" }}>{transportState}</span>
       </div>
+
+      {/* Waveform of the bot's voice output. VoiceVisualizer reads the bot's
+          audio track via the client context, so it only animates once a session
+          is live; before that it renders idle bars. */}
+      {isConnected && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: 12,
+            background: "#111",
+            borderRadius: 8,
+            display: "flex",
+            justifyContent: "center",
+          }}
+        >
+          <VoiceVisualizer
+            participantType="bot"
+            backgroundColor="#111"
+            barColor="#4ade80"
+            barGap={2}
+            barWidth={6}
+            barMaxHeight={48}
+            barOrigin="center"
+            barLineCap="round"
+          />
+        </div>
+      )}
 
       <ul style={{ listStyle: "none", padding: 0 }}>
         {messages.map((msg, i) => (
