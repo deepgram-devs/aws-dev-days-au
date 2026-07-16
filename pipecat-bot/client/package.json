@@ -11,13 +11,16 @@
   },
   "dependencies": {
     "@pipecat-ai/client-js": "1.12.0",
-    "@pipecat-ai/client-react": "1.7.1",
+    "@pipecat-ai/client-react": "1.8.0",
     "@pipecat-ai/small-webrtc-transport": "1.10.5",
+    "@pipecat-ai/voice-ui-kit": "^0.11.0",
     "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "react-dom": "^19.2.7",
+    "three": "^0.180.0"
   },
   "devDependencies": {
     "@types/node": "^24.13.2",
+    "@types/three": "^0.180.0",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",

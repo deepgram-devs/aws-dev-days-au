@@ -1,5 +1,8 @@
 <!doctype html>
-<html lang="en">
+<!-- Force the voice-ui-kit dark theme from first paint. ThemeProvider (defaultTheme
+     "dark", storage disabled) keeps this class in place; setting it statically here
+     avoids a light flash before the provider's mount effect runs. -->
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

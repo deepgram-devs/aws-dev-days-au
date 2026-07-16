@@ -15,7 +15,9 @@ NOT a call to OpenAI's hosted API. Data never leaves AWS ap-southeast-2.
 Two switches drive the AWS Dev Days AU live demos (see ../../talk-outline.md). They are
 normally chosen per connection from the client dropdowns (../client) and arrive via
 runner_args.body; the DEFAULT_* constants near the top are the fallback:
-  - DEMO A (latency): region  "sydney" <-> "virginia"
+  - DEMO A (latency): region  "sydney" <-> "virginia" — moves BOTH the AWS
+    Bedrock region and the Deepgram endpoint together, so every hop (STT / LLM /
+    TTS) stays in-region: "sydney" = AU end-to-end, "virginia" = US end-to-end.
   - DEMO B (accent):  voice   "aura-2-theia-en" <-> "aura-2-asteria-en"
 
 Scaffolded with `pipecat create` (pipecat-ai 1.5.0); service specifics verified via
@@ -59,7 +61,18 @@ load_dotenv(override=True)
 #
 # DEMO A (latency): region. The model ID is identical in both regions, so the
 # only variable is distance — watch the Bedrock LLM TTFB in the metrics log.
+# The profile drives BOTH the AWS Bedrock region and the Deepgram endpoint
+# together, so every hop (STT / LLM / TTS) stays in the selected region: AU
+# selection → Sydney + AU Deepgram; US selection → N. Virginia + US Deepgram.
 REGION_BY_PROFILE = {"sydney": "ap-southeast-2", "virginia": "us-east-1"}
+# Deepgram regional endpoints (same API key / SDK, only the base URL changes).
+# "sydney" → AU endpoint (onshore, AWS ap-southeast-2); "virginia" → US default
+# global endpoint. Keyed by the same profile as REGION_BY_PROFILE so the two
+# always move together.
+DEEPGRAM_URL_BY_PROFILE = {
+    "sydney": "wss://api.au.deepgram.com",
+    "virginia": "wss://api.deepgram.com",
+}
 DEFAULT_PROFILE = "sydney"  # "sydney" (onshore) | "virginia" (trans-Pacific)
 
 # DEMO B (accent): en-AU "aura-2-theia-en" vs the US "aura-2-asteria-en".
@@ -81,15 +94,13 @@ MAX_PERSONA_LEN = 2000
 # Env override wins if set; confirm the exact ID / any cross-region profile in your account.
 BEDROCK_MODEL = os.getenv("AWS_BEDROCK_MODEL") or "openai.gpt-oss-120b-1:0"
 
-# Deepgram Australian endpoint — keeps STT + TTS onshore.
-DEEPGRAM_AU = "wss://api.au.deepgram.com"
-
 
 async def run_bot(
     transport: BaseTransport,
     runner_args: RunnerArguments,
     voice: str,
     region: str,
+    deepgram_url: str,
     system_instruction: str,
 ) -> None:
     """Run the voice bot for this session.
@@ -102,22 +113,24 @@ async def run_bot(
             standard web/telephony pipelines don't need it.
         voice: Deepgram Aura-2 voice ID for this session (DEMO B).
         region: AWS region for the Bedrock LLM this session (DEMO A).
+        deepgram_url: Deepgram regional endpoint for STT + TTS this session
+            (DEMO A) — moves with ``region`` so all hops stay in-region.
         system_instruction: Localized persona plus the voice-safe guard.
     """
-    logger.info(f"Starting bot (region={region}, voice={voice})")
+    logger.info(f"Starting bot (region={region}, voice={voice}, deepgram_url={deepgram_url})")
 
-    # Speech-to-Text service — onshore Deepgram endpoint, Australian English.
+    # Speech-to-Text service — regional Deepgram endpoint (DEMO A), Australian English.
     stt = DeepgramSTTService(
         api_key=os.getenv("DEEPGRAM_API_KEY"),
-        base_url=DEEPGRAM_AU,
+        base_url=deepgram_url,
         mip_opt_out=True,  # opt out of cross-border model-improvement processing
         settings=DeepgramSTTService.Settings(model="nova-3", language="en-AU"),
     )
 
-    # Text-to-Speech service — onshore, per-session voice (DEMO B).
+    # Text-to-Speech service — regional endpoint (DEMO A), per-session voice (DEMO B).
     tts = DeepgramTTSService(
         api_key=os.getenv("DEEPGRAM_API_KEY"),
-        base_url=DEEPGRAM_AU,
+        base_url=deepgram_url,
         mip_opt_out=True,
         settings=DeepgramTTSService.Settings(voice=voice),
     )
@@ -206,6 +219,7 @@ async def bot(runner_args: RunnerArguments):
     profile = body.get("region") if body.get("region") in REGION_BY_PROFILE else DEFAULT_PROFILE
     voice = body.get("voice") if body.get("voice") in ALLOWED_VOICES else DEFAULT_VOICE
     region = REGION_BY_PROFILE[profile]
+    deepgram_url = DEEPGRAM_URL_BY_PROFILE[profile]
 
     # Localized persona from the client, else the default; always append the
     # voice-safe guard so it can't be dropped.
@@ -213,11 +227,14 @@ async def bot(runner_args: RunnerArguments):
     persona = prompt.strip() if isinstance(prompt, str) and prompt.strip() else DEFAULT_PERSONA
     persona = persona[:MAX_PERSONA_LEN]
     system_instruction = f"{persona}\n\n{VOICE_SAFE_GUARD}"
-    logger.info(f"Session config → profile={profile} region={region} voice={voice} persona={persona!r}")
+    logger.info(
+        f"Session config → profile={profile} region={region} "
+        f"deepgram_url={deepgram_url} voice={voice} persona={persona!r}"
+    )
 
     transport = await create_transport(runner_args, transport_params)
 
-    await run_bot(transport, runner_args, voice, region, system_instruction)
+    await run_bot(transport, runner_args, voice, region, deepgram_url, system_instruction)
 
 
 if __name__ == "__main__":

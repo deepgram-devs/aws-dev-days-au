@@ -1,23 +1,19 @@
+import { useCallback, useEffect, useState } from "react";
 import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
-import { PipecatClient, RTVIEvent } from "@pipecat-ai/client-js";
-import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
-import {
-  PipecatClientAudio,
-  PipecatClientProvider,
-  usePipecatClient,
-  usePipecatClientTransportState,
-  usePipecatConversation,
-  useRTVIClientEvent,
+  PipecatAppBase,
+  Conversation,
+  ConnectButton,
+  ControlBar,
+  UserAudioControl,
   VoiceVisualizer,
-  type BotOutputText,
-} from "@pipecat-ai/client-react";
+  ErrorCard,
+  PipecatLogo,
+  SpinLoader,
+  usePipecatConnectionState,
+  type PipecatBaseChildProps,
+} from "@pipecat-ai/voice-ui-kit";
+import { RTVIEvent, type PipecatMetricsData } from "@pipecat-ai/client-js";
+import { useRTVIClientEvent } from "@pipecat-ai/client-react";
 
 // One dropdown pairs the two demo switches: DEMO A (Bedrock region) and DEMO B
 // (Deepgram Aura-2 voice) always move together — AU region with the AU voice, US
@@ -48,106 +44,115 @@ const PROFILES = [
 
 const BOT_START_URL = "http://localhost:7860/start";
 
-function makeClient() {
-  return new PipecatClient({
-    transport: new SmallWebRTCTransport(),
-    enableMic: true,
-  });
-}
-
-// client-react@1.7.x bundles a rolled-up duplicate of the PipecatClient class in
-// its .d.ts, so TS sees the client-js instance as nominally distinct (protected
-// members) from the provider's expected type. They're structurally identical at
-// runtime; cast to the provider's own prop type to satisfy the compiler.
-type ProviderClient = ComponentProps<typeof PipecatClientProvider>["client"];
-
 export default function App() {
-  // A fresh client (and SmallWebRTC transport) per session. Reusing one instance
-  // across disconnect→reconnect leaves the transport's peer-connection/offer state
-  // stale, so the reconnect's WebRTC offer is sometimes never sent. We swap in a
-  // brand-new client whenever a session ends (see VoiceUI's effect).
-  const [client, setClient] = useState(makeClient);
-  const renewClient = useCallback(() => setClient(makeClient()), []);
-
-  return (
-    <PipecatClientProvider client={client as unknown as ProviderClient}>
-      <VoiceUI onSessionEnded={renewClient} />
-      {/* Headless: mounts a hidden <audio> element for the bot's voice output. */}
-      <PipecatClientAudio />
-    </PipecatClientProvider>
-  );
-}
-
-function VoiceUI({ onSessionEnded }: { onSessionEnded: () => void }) {
-  const client = usePipecatClient();
-  const transportState = usePipecatClientTransportState();
-  const { messages } = usePipecatConversation();
-
+  // The selected profile lives above PipecatAppBase so it can feed `connectParams`.
+  // Changing it re-renders PipecatAppBase with a new body; the kit reads the current
+  // connectParams at connect time, so the dropdown still drives the /start request.
   const [profileValue, setProfileValue] = useState("au");
   const profile = PROFILES.find((p) => p.value === profileValue) ?? PROFILES[0];
 
-  const isConnected = transportState === "ready";
-  const isConnecting = ["authenticating", "connecting", "connected"].includes(transportState);
-  const isDisconnecting = transportState === "disconnecting";
-  const busy = isConnecting || isDisconnecting;
-
-  useRTVIClientEvent(
-    RTVIEvent.Error,
-    useCallback((error) => console.error("Bot error:", error), [])
-  );
-
-  // When a session ends (clean disconnect or a failed/errored attempt), ask App
-  // to swap in a fresh client so the next Connect always starts from clean state.
-  const attempted = useRef(false);
-  useEffect(() => {
-    if (transportState === "ready" || transportState === "connecting") {
-      attempted.current = true;
-    } else if (
-      attempted.current &&
-      (transportState === "disconnected" || transportState === "error")
-    ) {
-      attempted.current = false;
-      onSessionEnded();
-    }
-  }, [transportState, onSessionEnded]);
-
-  const handleConnect = async () => {
-    if (!client) return;
-    attempted.current = true;
-    try {
-      // Use the /start flow so the dropdown selections travel in the request body
-      // (SmallWebRTCRunnerArguments.body on the server). The direct /api/offer path
-      // can't carry custom data.
-      await client.startBotAndConnect({
+  return (
+    <PipecatAppBase
+      // The kit constructs the SmallWebRTCTransport + PipecatClient and wraps
+      // children in ThemeProvider + PipecatClientProvider + bot audio output.
+      transportType="smallwebrtc"
+      // Lock the app to the kit's dark theme (ThemeProvider adds `.dark` to <html>).
+      // disableStorage stops a previously-stored theme preference from overriding it.
+      themeProps={{ defaultTheme: "dark", disableStorage: true }}
+      // connectParams carries an `endpoint`, so the kit connects via
+      // client.startBotAndConnect(connectParams) — the /start flow that lets the
+      // dropdown selections travel in the request body (the direct /api/offer path
+      // can't carry custom data).
+      connectParams={{
         endpoint: BOT_START_URL,
         requestData: {
-          body: { voice: profile.voice, region: profile.region, prompt: profile.prompt },
+          body: {
+            voice: profile.voice,
+            region: profile.region,
+            prompt: profile.prompt,
+          },
         },
-      });
-    } catch (error) {
-      console.error("Failed to connect:", error);
-    }
-  };
+      }}
+    >
+      {({ client, handleConnect, handleDisconnect, error }: PipecatBaseChildProps) =>
+        // PipecatAppBase creates the client in an effect, so `client` is null on the
+        // first render — and in that window it renders these children WITHOUT the
+        // PipecatClientProvider. Guard on `client` so our client-context hooks
+        // (VoiceVisualizer, Conversation, ConnectButton, …) only mount once the
+        // provider is in place.
+        !client ? (
+          <div style={PAGE}>
+            <SpinLoader />
+          </div>
+        ) : (
+          <VoiceUI
+            profileValue={profileValue}
+            onProfileChange={setProfileValue}
+            handleConnect={handleConnect}
+            handleDisconnect={handleDisconnect}
+            error={error}
+          />
+        )
+      }
+    </PipecatAppBase>
+  );
+}
 
-  const buttonLabel = isConnected
-    ? "Disconnect"
-    : isDisconnecting
-      ? "Disconnecting…"
-      : isConnecting
-        ? "Connecting…"
-        : "Connect";
+interface VoiceUIProps {
+  profileValue: string;
+  onProfileChange: (value: string) => void;
+  handleConnect?: () => void | Promise<void>;
+  handleDisconnect?: () => void | Promise<void>;
+  error?: string | null;
+}
+
+function VoiceUI({
+  profileValue,
+  onProfileChange,
+  handleConnect,
+  handleDisconnect,
+  error,
+}: VoiceUIProps) {
+  const { isDisconnected } = usePipecatConnectionState();
+
+  if (error) {
+    return (
+      <div style={PAGE}>
+        <ErrorCard error={error} title="An error occurred connecting to the agent." />
+      </div>
+    );
+  }
 
   return (
-    <div style={{ maxWidth: 600, margin: "40px auto", fontFamily: "sans-serif" }}>
-      <h1>Pipecat Voice App</h1>
+    <div style={PAGE}>
+      <div style={CARD}>
+        <header style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <PipecatLogo height={28} />
+          <h1 style={{ fontSize: 20, fontWeight: 600, margin: 0 }}>Pipecat Voice App</h1>
+        </header>
 
-      <div style={{ marginBottom: 16 }}>
-        <label style={{ display: "flex", flexDirection: "column", fontSize: 12, color: "#666" }}>
-          Region &amp; voice
-          <select
+        <ControlBar>
+          <UserAudioControl />
+          <ConnectButton onConnect={handleConnect} onDisconnect={handleDisconnect} />
+        </ControlBar>
+
+        <label htmlFor="region-voice-select" style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--color-muted-foreground)" }}>
+          Region & voice
+        </label>
+        <select id="region-voice-select"
             value={profileValue}
-            onChange={(e) => setProfileValue(e.target.value)}
-            disabled={isConnected || busy}
+            onChange={(e) => onProfileChange(e.target.value)}
+            // Only editable before a session starts — once connecting/connected the
+            // body is already in flight, so lock it to avoid a mismatch.
+            disabled={!isDisconnected}
+            style={{
+              padding: "8px 10px",
+              fontSize: 14,
+              borderRadius: 8,
+              background: "var(--color-card)",
+              color: "var(--color-foreground)",
+              border: "1px solid var(--color-border)",
+            }}
           >
             {PROFILES.map((p) => (
               <option key={p.value} value={p.value}>
@@ -155,36 +160,13 @@ function VoiceUI({ onSessionEnded }: { onSessionEnded: () => void }) {
               </option>
             ))}
           </select>
-        </label>
-      </div>
 
-      <div style={{ marginBottom: 16 }}>
-        <button
-          onClick={isConnected ? () => client?.disconnect() : handleConnect}
-          disabled={busy}
-        >
-          {buttonLabel}
-        </button>
-        <span style={{ marginLeft: 12, color: "#666" }}>{transportState}</span>
-      </div>
 
-      {/* Waveform of the bot's voice output. VoiceVisualizer reads the bot's
-          audio track via the client context, so it only animates once a session
-          is live; before that it renders idle bars. */}
-      {isConnected && (
-        <div
-          style={{
-            marginBottom: 16,
-            padding: 12,
-            background: "#111",
-            borderRadius: 8,
-            display: "flex",
-            justifyContent: "center",
-          }}
-        >
+        {/* Waveform of the bot's voice output. Renders idle bars until audio flows. */}
+        <div style={VISUALIZER}>
           <VoiceVisualizer
             participantType="bot"
-            backgroundColor="#111"
+            backgroundColor="transparent"
             barColor="#4ade80"
             barGap={2}
             barWidth={6}
@@ -193,30 +175,135 @@ function VoiceUI({ onSessionEnded }: { onSessionEnded: () => void }) {
             barLineCap="round"
           />
         </div>
-      )}
 
-      <ul style={{ listStyle: "none", padding: 0 }}>
-        {messages.map((msg, i) => (
-          <li key={i} style={{ marginBottom: 8 }}>
-            <strong>{msg.role === "user" ? "You" : "Bot"}:</strong>{" "}
-            {msg.parts?.map((part, j) => {
-              // part.text is a ReactNode (user/plain text) or a BotOutputText
-              // ({ spoken, unspoken }) for assistant messages.
-              const t = part.text;
-              if (t && typeof t === "object" && "spoken" in t) {
-                const bo = t as BotOutputText;
-                return (
-                  <span key={j}>
-                    {bo.spoken}
-                    {bo.unspoken}
-                  </span>
-                );
-              }
-              return <span key={j}>{t as ReactNode}</span>;
-            })}
-          </li>
-        ))}
-      </ul>
+        <MetricsPanel />
+
+        {/* Kit conversation component: styled transcript with auto-scroll, driven by
+            the client's conversation events (needs the ConversationProvider above). */}
+        <div style={CONVERSATION}>
+          <Conversation assistantLabel="Bot" clientLabel="You" />
+        </div>
+
+
+      </div>
     </div>
   );
 }
+
+// Latency panel. The bot has enable_metrics=True (server/bot.py), so it reports
+// per-service metrics over RTVI. We track the latest TTFB (time to first byte) per
+// processor — that's the user-perceived latency of each stage (STT / LLM / TTS).
+function MetricsPanel() {
+  const { isDisconnected } = usePipecatConnectionState();
+  // processor name -> latest TTFB in seconds.
+  const [ttfb, setTtfb] = useState<Record<string, number>>({});
+
+  useRTVIClientEvent(
+    RTVIEvent.Metrics,
+    useCallback((data: PipecatMetricsData) => {
+      if (!data.ttfb?.length) return;
+      setTtfb((prev) => {
+        const next = { ...prev };
+        for (const m of data.ttfb!) next[m.processor] = m.value;
+        return next;
+      });
+    }, [])
+  );
+
+  // Drop last session's numbers once disconnected so the panel doesn't show stale latency.
+  useEffect(() => {
+    if (isDisconnected) setTtfb({});
+  }, [isDisconnected]);
+
+  const rows = Object.entries(ttfb).sort(([a], [b]) => a.localeCompare(b));
+
+  return (
+    <div style={METRICS_PANEL}>
+      <div style={METRICS_HEADER}>Latency · time to first byte</div>
+      {rows.length === 0 ? (
+        <div style={{ fontSize: 13, color: "var(--color-muted-foreground)" }}>
+          {isDisconnected
+            ? "Connect and speak to see live latency."
+            : "Waiting for the first response…"}
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {rows.map(([processor, seconds]) => (
+            <div key={processor} style={METRICS_ROW}>
+              <span style={{ color: "var(--color-muted-foreground)" }}>
+                {prettyProcessor(processor)}
+              </span>
+              <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>
+                {Math.round(seconds * 1000)} ms
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Processor names arrive like "AWSBedrockLLMService#0" — drop the trailing instance
+// index for a cleaner label.
+function prettyProcessor(name: string): string {
+  return name.replace(/#\d+$/, "");
+}
+
+const PAGE: React.CSSProperties = {
+  minHeight: "100vh",
+  display: "flex",
+  justifyContent: "center",
+  alignItems: "flex-start",
+  padding: "40px 16px",
+  fontFamily: "sans-serif",
+};
+
+const CARD: React.CSSProperties = {
+  width: "100%",
+  maxWidth: 640,
+  display: "flex",
+  flexDirection: "column",
+  gap: 16,
+};
+
+const VISUALIZER: React.CSSProperties = {
+  padding: 12,
+  background: "var(--color-card)",
+  border: "1px solid var(--color-border)",
+  borderRadius: 8,
+  display: "flex",
+  justifyContent: "center",
+};
+
+const CONVERSATION: React.CSSProperties = {
+  height: 320,
+  overflow: "hidden",
+  border: "1px solid var(--color-border)",
+  borderRadius: 8,
+};
+
+const METRICS_PANEL: React.CSSProperties = {
+  padding: 12,
+  background: "var(--color-card)",
+  border: "1px solid var(--color-border)",
+  borderRadius: 8,
+  display: "flex",
+  flexDirection: "column",
+  gap: 8,
+};
+
+const METRICS_HEADER: React.CSSProperties = {
+  fontSize: 12,
+  fontWeight: 600,
+  textTransform: "uppercase",
+  letterSpacing: 0.5,
+  color: "var(--color-muted-foreground)",
+};
+
+const METRICS_ROW: React.CSSProperties = {
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "baseline",
+  fontSize: 14,
+};

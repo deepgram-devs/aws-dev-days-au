@@ -1,0 +1,16 @@
+/* App-level base: paint the page with the voice-ui-kit dark theme tokens so the
+   area behind the React tree (and native form controls / scrollbars) is dark too.
+   The kit defines these --color-* variables under the `.dark` class on <html>. */
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  /* Render native controls (select popup, scrollbars) in dark mode. */
+  color-scheme: dark;
+}
