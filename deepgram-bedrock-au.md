@@ -2,10 +2,6 @@
 
 **Deepgram × Amazon Bedrock · Australian Edition**
 
-Six things Python developers should know before building voice agents on Bedrock.
-
-*Ed Charbeneau · Deepgram · July 2026*
-
 ---
 
 ## 1. Bedrock Is Native in the Voice Agent API
@@ -43,7 +39,6 @@ Together they form a complete voice AI pipeline — speech-to-text, reasoning, a
 |---|---|
 | `api.au.deepgram.com` | Deepgram's dedicated Australian endpoint |
 | `ap-southeast-2` | AWS Sydney region hosting the full stack |
-| 60+ models | Bedrock foundation models available in Sydney |
 
 ---
 
