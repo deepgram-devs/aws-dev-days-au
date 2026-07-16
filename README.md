@@ -71,3 +71,7 @@ Then pick **Australia** or **United States** from the **Region & voice** dropdow
 - [Bedrock + Deepgram Voice Agent docs](https://developers.deepgram.com/docs/amazon-bedrock-and-deepgram-voice-agent)
 - [Deepgram + AWS](https://deepgram.com/partners/aws)
 - [Pipecat Documentation](https://docs.pipecat.ai/)
+
+## Build your own
+
+Ready to build a sovereign voice agent of your own? **[Sign up for a free Deepgram API key →](https://console.deepgram.com/signup)** and point your SDK at `api.au.deepgram.com` to keep every hop onshore.
